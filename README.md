@@ -2,13 +2,17 @@
 
 Jetson Orin Nano(8GB)에서 GGUF 모델을 로컬 추론하고, 모델별 성능을 같은 조건으로 비교하는 프로젝트입니다.
 
-기본 엔진은 `llama-cpp-python`(CUDA 빌드)입니다.
+단일 장치의 일반·의료 비교는 [bench/](bench/)에서, 채팅 UI는 [web/](web/)에서 실행합니다. 여러 Jetson 또는 Raspberry Pi 워커를 연결할 때는 [클러스터 가이드](cluster/README.md)를 따르세요.
+
+**저장된 결과** · 일반 비교에는 GGUF 모델 9개의 측정이 있습니다. [요약 표](outputs/general_benchmark/benchmark_summary_table.csv)에서 모델별 생성 속도·첫 토큰 지연·메모리·전력을 확인할 수 있습니다. 의료 벤치 출력은 아래 명령으로 생성합니다.
+
+**검증 환경** · 아래 GPU 실행에는 Jetson Orin Nano 8GB, JetPack/CUDA, CUDA 지원 `llama-cpp-python`과 로컬 GGUF 파일이 필요합니다. macOS에서는 셸 구문과 비교·랭킹·클러스터 CLI 도움말을 확인했습니다.
 
 ## 1) Environment 생성
 
 ```bash
-mkdir -p local_llm_bench
-cd local_llm_bench
+git clone https://github.com/Phjrab/Jetson-orin-nano-LLM-benchmark.git
+cd Jetson-orin-nano-LLM-benchmark
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
@@ -21,22 +25,13 @@ sudo apt update
 sudo apt install -y build-essential cmake ninja-build python3-dev libopenblas-dev
 ```
 
-## 3) Python 패키지 설치
+## 3) CUDA 지원 Python 패키지 설치
+
+새 가상환경에서 `llama-cpp-python`을 CUDA 소스 빌드로 설치하고 나머지 요구 패키지도 함께 설치합니다.
 
 ```bash
-pip install -r requirements.txt
-```
-
-`llama-cpp-python` CUDA 빌드:
-
-```bash
-CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_BUILD_TYPE=Release" FORCE_CMAKE=1 pip install --no-binary=:all: llama-cpp-python
-```
-
-구버전 빌드 플래그가 필요한 경우:
-
-```bash
-CMAKE_ARGS="-DLLAMA_CUBLAS=on -DCMAKE_BUILD_TYPE=Release" FORCE_CMAKE=1 pip install --no-binary=:all: llama-cpp-python
+CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_BUILD_TYPE=Release" FORCE_CMAKE=1 \
+  python -m pip install --no-binary=llama-cpp-python -r requirements.txt
 ```
 
 ## 4) 벤치마크 모델 목록 및 설치 방법
@@ -151,11 +146,16 @@ python bench/benchmark.py \
 
 ## 6) 여러 모델 자동 비교
 
-모델 목록 CSV 예시 파일: `models.example.csv`
+[모델 목록 예시](models.example.csv)를 가상환경 안에 복사하고 `path` 열을 이 장비에 내려받은 GGUF 파일의 절대경로로 바꾸세요. 같은 셸에서 아래 환경변수를 유지하면 일반·의료 일괄 실행 스크립트도 이 목록을 사용합니다.
+
+```bash
+export MODEL_CSV_PATH="$VIRTUAL_ENV/models.local.csv"
+cp models.example.csv "$MODEL_CSV_PATH"
+```
 
 ```bash
 python bench/compare_models.py \
-  --models-file models.example.csv \
+  --models-file "$MODEL_CSV_PATH" \
   --output-dir outputs/general_benchmark \
   --num-prompts 3 \
   --max-tokens 128 \
@@ -288,7 +288,7 @@ python bench/rank_models.py \
 
 의학 객관식 문제를 대상으로 하는 전용 실행 스크립트와 다중 모델 비교 스크립트를 제공합니다.
 
-단일 의료 벤치:
+단일 스크립트는 내장 예제에 모의 응답을 적용해 채점·결과 저장 경로를 확인합니다. 실제 GGUF 추론 비교에는 아래 다중 모델 명령을 사용합니다. [단일 평가 구현](bench/benchmark_medical_llm.py) · [GGUF 비교 구현](bench/compare_medical_models.py)
 
 ```bash
 python bench/benchmark_medical_llm.py --output-dir outputs/medical_benchmark
@@ -300,11 +300,11 @@ python bench/benchmark_medical_llm.py --output-dir outputs/medical_benchmark
 ./run_all_medical_bench.sh
 ```
 
-모델 목록 CSV 예시 파일:
+앞에서 준비한 모델 목록으로 비교합니다.
 
 ```bash
 python bench/compare_medical_models.py \
-  --models-file models.example.csv \
+  --models-file "$MODEL_CSV_PATH" \
   --output-dir outputs/medical_benchmark/compare
 ```
 
@@ -314,26 +314,6 @@ python bench/compare_medical_models.py \
 - `outputs/medical_benchmark/compare/medical_compare_summary.csv`
 - `outputs/medical_benchmark/compare/medical_compare_details.json`
 - `outputs/medical_benchmark/compare/medical_compare_ranked.csv`
-
-## 10) GitHub 리포지토리 연결
-
-아직 로컬에 Git 초기화가 안 되어 있다면:
-
-```bash
-git init
-git add .
-git commit -m "Initial local LLM benchmark project"
-git branch -M main
-git remote add origin https://github.com/Phjrab/Jetson-orin-nano-LLM-benchmark.git
-git push -u origin main
-```
-
-이미 원격이 등록되어 있으면 URL만 교체:
-
-```bash
-git remote set-url origin https://github.com/Phjrab/Jetson-orin-nano-LLM-benchmark.git
-git push -u origin main
-```
 
 ## 10) Jetson 모니터링 팁
 
@@ -371,10 +351,14 @@ chmod +x start_server.sh stop_server.sh
 ./stop_server.sh
 ```
 
-기본 주소는 `http://0.0.0.0:8000`이며, 환경변수로 변경할 수 있습니다:
+기본 서버는 모든 인터페이스의 8000번 포트에서 수신합니다. 같은 장비의 브라우저는 `http://127.0.0.1:8000`으로 접속합니다. 로컬 접속만 허용하고 포트를 8001로 바꾸려면 다음과 같이 시작합니다.
 
 ```bash
-HOST=0.0.0.0 PORT=8001 ./start_server.sh
+HOST=127.0.0.1 PORT=8001 ./start_server.sh
 ```
 
 모델 로드 시 Jetson OOM이 발생하면 `web/app.py`가 자동으로 `n_gpu_layers`와 `n_ctx`를 낮춰 재시도합니다.
+
+## 브랜치 운영
+
+기준 브랜치는 `main`입니다. 변경은 작업 브랜치에서 검증한 뒤 PR로 제출합니다.
